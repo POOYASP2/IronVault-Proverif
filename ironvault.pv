@@ -1,0 +1,94 @@
+type KEY.
+type KEYID.
+type ATTR. (* DEK and KEK*)
+free c: channel.
+free flag: bitstring [private].
+free id0: KEYID.
+free id2: KEYID.
+
+fun HMAC(bitstring,KEY): bitstring.
+fun encryption(bitstring, KEY): bitstring.
+
+fun UNAHT(): bitstring.
+
+reduc forall m: bitstring, k: KEY; decryption(encryption(m,k),k)= m.
+
+fun KEK(): ATTR.
+fun DEK(): ATTR.
+
+(* Table of the keys *)
+(* 0 KEK MASTER_ROOT_KEY_2024 *)
+table keysTable(KEYID, ATTR, KEY).
+
+(* WRAP AND UNWRAP *)
+fun WRAP(KEY, KEY):bitstring.
+
+(* New Key ID assigned to the imported key *)
+reduc forall k1: KEY, wrapKey: KEY ; UNWRAP(WRAP(k1,wrapKey),wrapKey)= k1.
+
+query attacker(flag).
+
+let getFlagAPI()=
+    get keysTable(=id0, attr: ATTR, k: KEY) in
+    out(c, encryption(flag, k)).
+
+
+let decryptAPI()=
+    in(c, (cipher: bitstring, kID: KEYID));
+    get keysTable(=kID, attr: ATTR, k: KEY) in
+    if attr = DEK() && kID <> id0 then
+        (
+        let m = decryption(cipher , k) in
+        out(c, m)
+        )
+    else
+       out(c,UNAHT()).
+
+
+(* Input: Target Key ID, Wrapper Key ID.
+    Output: Wrapped Key Blob (Hex encoded). *)
+let wraperAPI()=
+    in(c, (TargetKeyID: KEYID, WrapperKeyID: KEYID));
+    get keysTable(=WrapperKeyID, attr: ATTR, WrappedKEY: KEY) in
+    get keysTable(=TargetKeyID, attr2: ATTR, TargetedKEY: KEY) in
+    if attr = KEK() && WrapperKeyID <> TargetKeyID then
+        (
+        let cipheredKEY = WRAP(TargetedKEY , WrappedKEY) in
+        out(c, cipheredKEY)
+        )
+    else
+       out(c,UNAHT()).
+
+
+(* Input: Encrypted Blob (Hex), Wrapper Key ID, Attribute Tag.
+   Output: New Key ID assigned to the imported key. *)
+let unwrapAPI()=
+    new newID: KEYID;
+    in(c, (wrappedKEY: bitstring, WrapperKEYID: KEYID, desiredATTR: ATTR));
+    get keysTable(=WrapperKEYID, attr: ATTR, wrapKEY: KEY) in
+        if attr = KEK() then
+            (
+            let UnwrappedKEY = UNWRAP(wrappedKEY,wrapKEY) in
+                insert keysTable(newID, desiredATTR, UnwrappedKEY);
+                out(c,newID)
+            )
+        else
+            out(c,UNAHT()).
+
+
+process
+    new masterKey: KEY;
+    new backupKEK: KEY;
+
+    insert keysTable(id0, KEK(), masterKey);
+    insert keysTable(id2, KEK(), backupKEK);
+
+    (
+        !getFlagAPI()
+        |
+        !decryptAPI()
+        |
+        !wraperAPI()
+        |
+        !unwrapAPI()
+    )
